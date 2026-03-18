@@ -1,0 +1,110 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: resilience-patterns-demo
+
+# Resilience4j Configuration
+resilience4j:
+
+  # ─── Circuit Breaker ───────────────────────────────────────────────────────
+  # Monitors failure rate. Opens circuit after threshold, blocking calls.
+  # After wait duration, allows a few test calls (HALF_OPEN) to probe recovery.
+  circuitbreaker:
+    instances:
+      paymentService:
+        failure-rate-threshold: 50              # open if ≥50% of last 10 calls fail
+        slow-call-rate-threshold: 80            # also open if ≥80% are slow
+        slow-call-duration-threshold: 2s        # "slow" = takes more than 2s
+        sliding-window-size: 10                 # evaluate last 10 calls
+        minimum-number-of-calls: 5              # need at least 5 calls before evaluating
+        wait-duration-in-open-state: 10s        # stay OPEN for 10s, then try HALF_OPEN
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        register-health-indicator: true
+
+      inventoryService:
+        failure-rate-threshold: 60
+        sliding-window-size: 8
+        minimum-number-of-calls: 4
+        wait-duration-in-open-state: 15s
+        register-health-indicator: true
+
+      notificationService:
+        failure-rate-threshold: 70
+        sliding-window-size: 5
+        minimum-number-of-calls: 3
+        wait-duration-in-open-state: 5s
+        register-health-indicator: true
+
+  # ─── Retry ─────────────────────────────────────────────────────────────────
+  # Automatically retries failed calls with exponential backoff.
+  retry:
+    instances:
+      paymentService:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2       # 500ms → 1000ms → 2000ms
+        retry-exceptions:
+          - com.example.resilience.exception.TransientException
+        ignore-exceptions:
+          - com.example.resilience.exception.PermanentException
+
+      inventoryService:
+        max-attempts: 4
+        wait-duration: 300ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 1.5
+
+  # ─── Bulkhead ──────────────────────────────────────────────────────────────
+  # Limits concurrent calls to isolate failures (like ship compartments).
+  # Prevents one slow service from exhausting all threads.
+  bulkhead:
+    instances:
+      paymentService:
+        max-concurrent-calls: 10               # max 10 simultaneous calls
+        max-wait-duration: 100ms               # wait up to 100ms for a slot
+
+      inventoryService:
+        max-concurrent-calls: 20
+        max-wait-duration: 50ms
+
+      notificationService:
+        max-concurrent-calls: 5               # notifications are low priority
+        max-wait-duration: 0ms                # fail immediately if full
+
+  # ─── Rate Limiter ──────────────────────────────────────────────────────────
+  # Controls how many calls are allowed in a time window.
+  # Protects downstream services from being overwhelmed.
+  ratelimiter:
+    instances:
+      paymentService:
+        limit-for-period: 20                  # max 20 calls per refresh period
+        limit-refresh-period: 1s              # reset every 1 second
+        timeout-duration: 200ms               # wait up to 200ms for a permit
+
+      externalApi:
+        limit-for-period: 100
+        limit-refresh-period: 60s             # 100 calls per minute
+        timeout-duration: 500ms
+
+# Actuator — expose all endpoints including Prometheus metrics
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,circuitbreakers,retries,bulkheads,ratelimiters
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+
+# Logging
+logging:
+  level:
+    com.example.resilience: DEBUG
+    io.github.resilience4j: INFO
